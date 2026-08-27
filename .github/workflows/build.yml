@@ -6,39 +6,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       
-      - name: Unzip
+      - name: Unzip source
         run: |
-          rm -rf irobku-v3-final-aab || true
+          rm -rf lib android pubspec.yaml irobku-v3-final-aab || true
           unzip -o irobku-v3-final-aab.zip
           PUB=$(find . -name "pubspec.yaml" | head -1)
           DIR=$(dirname "$PUB")
-          if [ "$DIR" != "." ]; then cp -r $DIR/* .; fi
-          ls -la android/app/src/main/
-
-      - name: Fix V1 embedding to V2
-        run: |
-          # Fix AndroidManifest.xml
-          find android -name AndroidManifest.xml -exec sed -i 's/<application/<application/' {} \;
-          # Inject flutterEmbedding meta if missing
-          MANIFEST=$(find android -name AndroidManifest.xml | head -1)
-          if ! grep -q "flutterEmbedding" "$MANIFEST"; then
-            sed -i '/<application/a \        <meta-data android:name="flutterEmbedding" android:value="2" />' "$MANIFEST"
-          fi
-          cat "$MANIFEST"
-          # Fix MainActivity.java / kt to V2
-          MAIN_JAVA=$(find android -name "MainActivity.java" | head -1)
-          MAIN_KT=$(find android -name "MainActivity.kt" | head -1)
-          echo "Fixing $MAIN_JAVA $MAIN_KT"
-          mkdir -p android/app/src/main/java/com/irobku/app/
-          cat > android/app/src/main/java/com/irobku/app/MainActivity.java << 'EOF'
-          package com.irobku.app;
-          import io.flutter.embedding.android.FlutterActivity;
-          public class MainActivity extends FlutterActivity {}
-          EOF
-          # Remove old MainActivity.kt if exists
-          rm -f "$MAIN_KT" || true
-          rm -f android/app/src/main/kotlin -r || true
-          cat android/app/src/main/java/com/irobku/app/MainActivity.java
+          cp -r $DIR/* . || true
+          rm -rf irobku-v3-final-aab
 
       - uses: actions/setup-java@v4
         with:
@@ -50,13 +25,27 @@ jobs:
           channel: stable
           flutter-version: '3.22.3'
 
+      - name: RECREATE ANDROID V2 (FIX V1 EMBEDDING)
+        run: |
+          cp -r lib /tmp/lib_backup
+          cp pubspec.yaml /tmp/ps.yaml || true
+          rm -rf android
+          flutter create . --platforms=android --project-name irobku_v3
+          rm -rf lib
+          cp -r /tmp/lib_backup lib
+          cp /tmp/ps.yaml pubspec.yaml || true
+          # set package com.irobku.app
+          sed -i 's/com.example.irobku_v3/com.irobku.app/g' android/app/build.gradle
+          sed -i 's/com.example.irobku_v3/com.irobku.app/g' android/app/src/main/AndroidManifest.xml || true
+          sed -i 's/applicationId ".*"/applicationId "com.irobku.app"/' android/app/build.gradle
+          ls android/app/src/main/java/com/irobku/app/ || ls android/app/src/main/kotlin/com/irobku/app/
+
       - name: Build AAB
         run: |
           flutter pub get
           flutter build appbundle --release
 
-      - name: Upload AAB
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: app-release-aab
           path: build/app/outputs/bundle/release/app-release.aab
