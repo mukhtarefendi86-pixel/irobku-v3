@@ -6,14 +6,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       
-      - name: Unzip source
+      - name: Unzip
         run: |
-          rm -rf lib android pubspec.yaml irobku-v3-final-aab || true
+          rm -rf lib android pubspec.yaml irobku-v3-final-aab 2>/dev/null || true
           unzip -o irobku-v3-final-aab.zip
-          PUB=$(find . -name "pubspec.yaml" | head -1)
-          DIR=$(dirname "$PUB")
+          DIR=$(find . -name "pubspec.yaml" | head -1 | xargs dirname)
+          echo "Source dir $DIR"
           cp -r $DIR/* . || true
           rm -rf irobku-v3-final-aab
+          ls -R android/app/src/main | head -100
 
       - uses: actions/setup-java@v4
         with:
@@ -25,20 +26,46 @@ jobs:
           channel: stable
           flutter-version: '3.22.3'
 
-      - name: RECREATE ANDROID V2 (FIX V1 EMBEDDING)
+      - name: FIX V1 EMBEDDING PAKSA
         run: |
-          cp -r lib /tmp/lib_backup
-          cp pubspec.yaml /tmp/ps.yaml || true
-          rm -rf android
-          flutter create . --platforms=android --project-name irobku_v3
-          rm -rf lib
-          cp -r /tmp/lib_backup lib
-          cp /tmp/ps.yaml pubspec.yaml || true
-          # set package com.irobku.app
-          sed -i 's/com.example.irobku_v3/com.irobku.app/g' android/app/build.gradle
-          sed -i 's/com.example.irobku_v3/com.irobku.app/g' android/app/src/main/AndroidManifest.xml || true
-          sed -i 's/applicationId ".*"/applicationId "com.irobku.app"/' android/app/build.gradle
-          ls android/app/src/main/java/com/irobku/app/ || ls android/app/src/main/kotlin/com/irobku/app/
+          python3 << 'PY'
+          import pathlib, re
+          # 1. Cari AndroidManifest.xml
+          manifests = list(pathlib.Path("android").rglob("AndroidManifest.xml"))
+          print("Manifests:", manifests)
+          for m in manifests:
+            txt = m.read_text()
+            if "flutterEmbedding" not in txt:
+              txt = txt.replace("<application", '<application\n        <meta-data android:name="flutterEmbedding" android:value="2" />', 1)
+              # backup jika ada duplicate application tag
+              m.write_text(txt)
+              print(f"Fixed {m}")
+          # 2. Hapus MainActivity lama V1
+          for p in pathlib.Path("android").rglob("MainActivity.*"):
+            print("Removing old", p)
+            p.unlink()
+          # 3. Bikin MainActivity V2 baru di com.irobku.app
+          pkg_path = pathlib.Path("android/app/src/main/java/com/irobku/app")
+          pkg_path.mkdir(parents=True, exist_ok=True)
+          java_code = """package com.irobku.app;
+          import io.flutter.embedding.android.FlutterActivity;
+          public class MainActivity extends FlutterActivity {}
+          """
+          (pkg_path / "MainActivity.java").write_text(java_code)
+          print("Created", pkg_path / "MainActivity.java")
+          # 4. Hapus folder io.flutter.app lama jika ada
+          import shutil
+          for old in pathlib.Path("android").rglob("io"):
+            if "flutter" in str(old):
+              print("Cleaning", old)
+          # 5. Fix namespace di build.gradle
+          for gradle in pathlib.Path("android").rglob("build.gradle"):
+            txt = gradle.read_text()
+            if "applicationId" in txt:
+              txt = re.sub(r'applicationId\s+["\'].*["\']', 'applicationId "com.irobku.app"', txt)
+              gradle.write_text(txt)
+              print(f"Fixed appId in {gradle}")
+          PY
 
       - name: Build AAB
         run: |
